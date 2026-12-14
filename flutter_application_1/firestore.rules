@@ -1,0 +1,89 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return signedIn() && request.auth.token.admin == true;
+    }
+
+    function ownsUser(userId) {
+      return signedIn() && request.auth.uid == userId;
+    }
+
+    match /users/{userId} {
+      allow create: if ownsUser(userId)
+        && request.resource.data.uid == userId
+        && request.resource.data.role == 'customer'
+        && request.resource.data.keys().hasOnly([
+          'uid', 'name', 'email', 'phone', 'address', 'role'
+        ]);
+      allow read: if ownsUser(userId) || isAdmin();
+      allow update: if ownsUser(userId)
+        && request.resource.data.role == resource.data.role
+        && request.resource.data.uid == resource.data.uid
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['name', 'phone', 'address']);
+      allow delete: if false;
+    }
+
+    match /services/{serviceId} {
+      allow read: if signedIn();
+      allow create, update, delete: if isAdmin();
+    }
+
+    match /bookings/{bookingId} {
+      allow create: if signedIn()
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.status == 'Menunggu Konfirmasi'
+        && request.resource.data.rejectionReason == null
+        && request.resource.data.keys().hasAll([
+          'bookingId', 'userId', 'customerName', 'phone', 'serviceId',
+          'serviceName', 'bookingDate', 'bookingTime', 'address', 'notes',
+          'totalPrice', 'status', 'rejectionReason', 'createdAt'
+        ])
+        && request.resource.data.keys().hasOnly([
+          'bookingId', 'userId', 'customerName', 'phone', 'serviceId',
+          'serviceName', 'bookingDate', 'bookingTime', 'address', 'notes',
+          'totalPrice', 'status', 'rejectionReason', 'createdAt'
+        ]);
+      allow read: if isAdmin()
+        || (signedIn() && resource.data.userId == request.auth.uid);
+      allow update: if isAdmin()
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['status', 'rejectionReason'])
+        && (
+          (resource.data.status == 'Menunggu Konfirmasi'
+            && request.resource.data.status == 'Dikonfirmasi'
+            && request.resource.data.rejectionReason == null)
+          || (resource.data.status == 'Menunggu Konfirmasi'
+            && request.resource.data.status == 'Ditolak'
+            && request.resource.data.rejectionReason is string
+            && request.resource.data.rejectionReason.size() > 0)
+          || (resource.data.status == 'Dikonfirmasi'
+            && request.resource.data.status == 'Sedang Dikerjakan')
+          || (resource.data.status == 'Sedang Dikerjakan'
+            && request.resource.data.status == 'Selesai')
+        );
+      allow delete: if false;
+    }
+
+    match /notifications/{notificationId} {
+      allow create: if isAdmin()
+        && request.resource.data.keys().hasOnly([
+          'notificationId', 'userId', 'title', 'message', 'isRead', 'createdAt'
+        ]);
+      allow read: if isAdmin()
+        || (signedIn() && resource.data.userId == request.auth.uid);
+      allow update: if signedIn()
+        && resource.data.userId == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['isRead'])
+        && request.resource.data.isRead is bool;
+      allow delete: if false;
+    }
+  }
+}
